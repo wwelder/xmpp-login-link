@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Merged into ejabberd's configuration when the module is installed.
+# Also required in the main configuration (top-level options):
+#   auth_method: [login_link, mnesia]        # login_link first, then your backend
+#   auth_stored_password_types: [scram_sha256, scram_sha1]
+#   auth_external_user_exists_check: false   # see README.md
+modules:
+  mod_login_link: {}

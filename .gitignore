@@ -1,0 +1,5 @@
+test/certs/
+test/accounts.env
+__pycache__/
+*.beam
+.DS_Store

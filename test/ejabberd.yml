@@ -1,0 +1,89 @@
+# Copyright (C) 2026 Baseco.
+# SPDX-License-Identifier: MIT
+# Test server for Login Links. Not a production configuration.
+hosts:
+  - login-link.test
+  - short.login-link.test
+  # Served, but not named by the test certificate: clients must refuse it.
+  - uncertified.test
+
+loglevel: info
+certfiles:
+  - /opt/ejabberd/conf/login-link.pem
+
+# login_link first (one-time tokens), then the real accounts.
+auth_method: [login_link, mnesia]
+auth_password_format: scram
+# Keeps SCRAM on although an external backend (login_link) is listed.
+auth_stored_password_types: [scram_sha256, scram_sha1]
+auth_external_user_exists_check: false
+
+allow_contrib_modules: true
+install_contrib_modules: [mod_login_link]
+
+listen:
+  -
+    port: 5222
+    ip: "::"
+    module: ejabberd_c2s
+    max_stanza_size: 262144
+    shaper: c2s_shaper
+    access: c2s
+    starttls_required: true
+
+acl:
+  local:
+    user_regexp: ""
+  loopback:
+    ip:
+      - 127.0.0.0/8
+      - ::1/128
+
+access_rules:
+  local:
+    allow: local
+  c2s:
+    deny: blocked
+    allow: all
+
+shaper:
+  normal:
+    rate: 3000
+    burst_size: 20000
+
+shaper_rules:
+  c2s_shaper:
+    normal: all
+
+modules:
+  mod_adhoc: {}
+  mod_admin_extra: {}   # test only: ejabberdctl change_password
+  mod_auth_fast: {}
+  mod_disco: {}
+  mod_login_link: {}
+  mod_ping: {}
+  mod_last: {}          # test only: ban_account (v2) needs mod_last and mod_private
+  mod_private: {}
+  mod_roster: {}
+  mod_offline: {}
+  mod_carboncopy: {}
+  mod_stream_mgmt: {}
+
+# host_config replaces the module list, so it is repeated for the vhost
+# that tests expiry with a 2-second token lifetime.
+host_config:
+  short.login-link.test:
+    modules:
+      mod_adhoc: {}
+      mod_admin_extra: {}
+      mod_auth_fast: {}
+      mod_disco: {}
+      mod_login_link:
+        token_lifetime: 2
+      mod_ping: {}
+      mod_last: {}
+      mod_private: {}
+      mod_roster: {}
+      mod_offline: {}
+      mod_carboncopy: {}
+      mod_stream_mgmt: {}

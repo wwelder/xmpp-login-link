@@ -1,0 +1,380 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<!DOCTYPE xep SYSTEM 'xep.dtd' [
+  <!ENTITY % ents SYSTEM 'xep.ent'>
+%ents;
+]>
+<?xml-stylesheet type='text/xsl' href='xep.xsl'?>
+<xep>
+<header>
+  <title>Login Links</title>
+  <abstract>This specification defines how a signed-in client or service obtains a short-lived, single-use login token from an account's server, hands it to a new device as an xmpp: URI (typically shown as a QR code), and how the new device uses it once to sign in and obtain its own long-lived credential.</abstract>
+  &LEGALNOTICE;
+  <number>xxxx</number>
+  <status>ProtoXEP</status>
+  <type>Standards Track</type>
+  <sig>Standards</sig>
+  <approver>Council</approver>
+  <dependencies>
+    <spec>XMPP Core</spec>
+    <spec>RFC 5122</spec>
+    <spec>XEP-0030</spec>
+    <spec>XEP-0050</spec>
+    <spec>XEP-0147</spec>
+    <spec>XEP-0386</spec>
+    <spec>XEP-0388</spec>
+    <spec>XEP-0484</spec>
+  </dependencies>
+  <supersedes/>
+  <supersededby/>
+  <shortname>login-link</shortname>
+  <tags>
+    <tag>authentication</tag>
+    <tag>uri</tag>
+    <tag>qr</tag>
+  </tags>
+  <!-- Author details are completed when the document is submitted to the XSF. -->
+  <author>
+    <firstname>Baseco</firstname>
+    <surname/>
+    <uri>https://github.com/wwelder/xmpp-login-link</uri>
+  </author>
+  <revision>
+    <version>0.0.1</version>
+    <date>2026-12-05</date>
+    <initials>bc</initials>
+    <remark><p>First draft, with a reference server module for ejabberd and a reference client.</p></remark>
+  </revision>
+</header>
+
+<section1 topic='Introduction' anchor='intro'>
+  <p>Signing in to an XMPP account on a new device usually means typing a JID and a password on that device. Users who are already signed in somewhere else &#8212; on a phone, a desktop client or a web portal &#8212; would rather point the new device's camera at a QR code, or open a link, and be signed in. Several deployments already do this, each in its own way; the only form seen in the wild for generic clients, <tt>xmpp:user@example.com?login;password=...</tt>, carries the account's real password in the code.</p>
+  <p>This document specifies an interoperable form that never transports a password. The account's own server mints a short-lived, single-use <em>login token</em> for a signed-in requester. The token travels to the new device inside an &rfc5122; URI with the new querytype <tt>login</tt>. The new device uses the token exactly once, over &xep0388; (SASL2), and in the same exchange obtains its own per-device token through &xep0484; (FAST), which it uses for every later sign-in and invalidates when the user signs out.</p>
+  <p>Nothing here is new protocol machinery: the token is requested with an &xep0050; ad-hoc command in the manner of &xep0401;, carried in a URI as described in &xep0147;, and consumed through existing SASL mechanisms. What this document adds is the URI form, the ad-hoc command node, the rules a token must satisfy, and the duties of each party that make the flow safe to deploy.</p>
+</section1>
+
+<section1 topic='Requirements' anchor='reqs'>
+  <ul>
+    <li>A user who is signed in on one device can sign in on another device by scanning a code or opening a link, without typing or transmitting the account password.</li>
+    <li>Only the account's server can mint a token, and only for a requester already authenticated as that account.</li>
+    <li>A token is useless after first use, after a few minutes, or after the account's password changes.</li>
+    <li>A link names an account, never a server address: the new device finds and authenticates the server exactly as it would for that account without a link.</li>
+    <li>The new device ends up with its own revocable credential, not with a copy of the issuer's.</li>
+    <li>The user always confirms before a new device connects with a link, and the account's other sessions learn that a new device signed in.</li>
+    <li>Clients that already support ad-hoc commands can produce a login link without implementing this document.</li>
+  </ul>
+</section1>
+
+<section1 topic='Glossary' anchor='glossary'>
+  <dl>
+    <di><dt>Login token</dt><dd>An opaque, single-use, short-lived secret minted by an account's server, which authenticates the holder as that account exactly once.</dd></di>
+    <di><dt>Login link</dt><dd>An xmpp: URI with querytype <tt>login</tt> that names an account and carries a login token.</dd></di>
+    <di><dt>Issuer</dt><dd>Any entity already authenticated as the account that obtains a login token and presents the login link: another client of the user, or a web portal operated by the server's administrator.</dd></di>
+    <di><dt>New device</dt><dd>The client being signed in with a login link.</dd></di>
+    <di><dt>FAST token</dt><dd>The per-device token defined in &xep0484;.</dd></di>
+  </dl>
+</section1>
+
+<section1 topic='Discovering Support' anchor='disco'>
+  <p>A server that supports this protocol MUST advertise the feature <tt>urn:xmpp:login-link:0</tt> in its &xep0030; information, and MUST list the ad-hoc command node <tt>urn:xmpp:login-link:0#create</tt> among its commands (see &xep0050;) for accounts allowed to use it.</p>
+  <example caption='Client asks its server for supported features'><![CDATA[
+<iq type='get' from='juliet@capulet.lit/balcony' to='capulet.lit' id='disco1'>
+  <query xmlns='http://jabber.org/protocol/disco#info'/>
+</iq>
+]]></example>
+  <example caption='Server advertises Login Links'><![CDATA[
+<iq type='result' from='capulet.lit' to='juliet@capulet.lit/balcony' id='disco1'>
+  <query xmlns='http://jabber.org/protocol/disco#info'>
+    ...
+    <feature var='http://jabber.org/protocol/commands'/>
+    <feature var='urn:xmpp:login-link:0'/>
+    ...
+  </query>
+</iq>
+]]></example>
+  <p>A new device does not need to discover anything before using a link: a server that does not support this protocol simply refuses the token as it would refuse a wrong password.</p>
+</section1>
+
+<section1 topic='Use Cases' anchor='usecases'>
+  <section2 topic='Obtaining a Login Link' anchor='create'>
+    <p>An issuer that is signed in as the account executes the ad-hoc command <tt>urn:xmpp:login-link:0#create</tt> on the account's server. The command takes no input; the token is minted for the bare JID the request comes from.</p>
+    <example caption='Issuer requests a login link'><![CDATA[
+<iq type='set' from='juliet@capulet.lit/balcony' to='capulet.lit' id='ll1'>
+  <command xmlns='http://jabber.org/protocol/commands'
+           node='urn:xmpp:login-link:0#create'
+           action='execute'/>
+</iq>
+]]></example>
+    <p>The server mints a token (see <link url='#token'>Login Tokens</link>) and completes the command with a data form of type "result" (&xep0004;) whose FORM_TYPE is <tt>urn:xmpp:login-link:0</tt>. The form MUST contain a <tt>uri</tt> field holding the login link and an <tt>expire</tt> field holding the time after which the token is no longer accepted, as a DateTime in the format of &xep0082;.</p>
+    <example caption='Server returns the login link'><![CDATA[
+<iq type='result' from='capulet.lit' to='juliet@capulet.lit/balcony' id='ll1'>
+  <command xmlns='http://jabber.org/protocol/commands'
+           node='urn:xmpp:login-link:0#create'
+           sessionid='1ac7f36e'
+           status='completed'>
+    <x xmlns='jabber:x:data' type='result'>
+      <title>Login link</title>
+      <field type='hidden' var='FORM_TYPE'>
+        <value>urn:xmpp:login-link:0</value>
+      </field>
+      <field type='text-single' var='uri' label='Login link'>
+        <value>xmpp:juliet@capulet.lit?login;token=Q2Fw3kqT0bxUzM8jv6yD1hN5sPaLrE9oWcVgXtI4u7Y</value>
+      </field>
+      <field type='text-single' var='expire' label='Valid until'>
+        <value>2026-12-05T10:05:00Z</value>
+      </field>
+    </x>
+  </command>
+</iq>
+]]></example>
+    <p>If the requester is not allowed to create login links (for example a guest account, an account on another domain, or a locked account), the server MUST answer with a &forbidden; error. A server MAY also answer &constraint; or &policy; when the requester exceeds a rate limit.</p>
+    <example caption='Server refuses'><![CDATA[
+<iq type='error' from='capulet.lit' to='romeo@montague.lit/garden' id='ll2'>
+  <error type='auth'>
+    <forbidden xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/>
+  </error>
+</iq>
+]]></example>
+    <p>A web portal operated by the server's administrator may obtain tokens through the server's own interfaces instead of XMPP. The tokens and links it produces MUST satisfy the same rules.</p>
+  </section2>
+
+  <section2 topic='Presenting a Login Link' anchor='present'>
+    <p>The issuer shows the link to its user, typically as a QR code, together with the account it signs in to and a countdown to its expiry. The issuer SHOULD request a fresh link before the current one expires for as long as the code is displayed, and MUST stop displaying a code once it expires. See <link url='#rules-issuer'>Issuer Duties</link>.</p>
+  </section2>
+
+  <section2 topic='Signing In With a Login Link' anchor='signin'>
+    <p>The new device obtains the link from a camera, a QR scanner, a clipboard or an opened URI. It parses the link (see <link url='#uri'>The Login URI</link>), shows the user what is about to happen and waits for confirmation (see <link url='#rules-client'>Client Duties</link>). It then connects to the account's server exactly as it would for that account without a link: the server is located from the JID's domain as &rfc6120; section 3.2 describes (DNS SRV records with fallback to the domain itself), or through &xep0368; or &xep0156;, and the server's certificate is checked against the JID's domain.</p>
+    <p>Once TLS is established, the new device names the account's bare JID in the 'from' attribute of the stream header it sends, as &xep0388; and &xep0484; require for offering SASL2 and FAST. It does not name the account in the header it sends before TLS, where the account would be visible to anyone on the path (&rfc6120; section 4.7.1). It then authenticates with SASL2, using the login token as the password of the PLAIN mechanism (&rfc4616;) with an empty authorization identity and the JID's localpart as authentication identity. In the same &lt;authenticate/&gt; element it includes a &lt;user-agent/&gt; with a stable 'id', a &xep0386; &lt;bind/&gt; request, and a FAST &lt;request-token/&gt;.</p>
+    <example caption='New device signs in with the token'><![CDATA[
+<authenticate xmlns='urn:xmpp:sasl:2' mechanism='PLAIN'>
+  <initial-response>AGp1bGlldABRMkZ3M2txVDBieFV6TThqdjZ5RDFoTjVzUGFMckU5b1djVmdYdEk0dTdZ</initial-response>
+  <user-agent id='d4565fa7-4d72-4749-b3d3-740edbf87770'>
+    <software>AwesomeXMPP</software>
+    <device>Juliet's tablet</device>
+  </user-agent>
+  <bind xmlns='urn:xmpp:bind:0'>
+    <tag>AwesomeXMPP</tag>
+  </bind>
+  <request-token xmlns='urn:xmpp:fast:0' mechanism='HT-SHA-256-NONE'/>
+</authenticate>
+]]></example>
+    <p>The server recognises the login token (see <link url='#rules-server'>Server Duties</link>), marks it used, completes authentication and resource binding, and returns a FAST token for this device.</p>
+    <example caption='Server accepts the token and issues a FAST token'><![CDATA[
+<success xmlns='urn:xmpp:sasl:2'>
+  <authorization-identifier>juliet@capulet.lit/AwesomeXMPP.7tB2</authorization-identifier>
+  <bound xmlns='urn:xmpp:bind:0'/>
+  <token xmlns='urn:xmpp:fast:0'
+         expiry='2027-01-04T10:00:00Z'
+         token='EXAMPLE-FAST-TOKEN-0000'/>
+</success>
+]]></example>
+    <p>The new device stores the FAST token (and never the login token) and uses it for every later sign-in as defined in &xep0484;. A token that is unknown, already used, expired, revoked or minted for another account is refused like a wrong password:</p>
+    <example caption='Server refuses the token'><![CDATA[
+<failure xmlns='urn:xmpp:sasl:2'>
+  <not-authorized xmlns='urn:ietf:params:xml:ns:xmpp-sasl'/>
+</failure>
+]]></example>
+    <p>The server notifies the account's other sessions that a new device signed in (see <link url='#rules-server'>Server Duties</link>), for example with a message of type "headline".</p>
+    <example caption='Server tells the issuer'><![CDATA[
+<message type='headline' from='capulet.lit' to='juliet@capulet.lit/balcony'>
+  <body>A new device signed in to your account with a login link. If this was not you, change your password.</body>
+</message>
+]]></example>
+  </section2>
+
+  <section2 topic='Signing Out' anchor='signout'>
+    <p>When the user signs out of the new device, the client MUST invalidate its FAST token as defined in &xep0484; (authenticating with it one last time with invalidate='true') when it can reach the server, and MUST delete the token from storage in every case.</p>
+    <example caption='New device invalidates its FAST token on sign-out'><![CDATA[
+<authenticate xmlns='urn:xmpp:sasl:2' mechanism='HT-SHA-256-NONE'>
+  <initial-response>...</initial-response>
+  <user-agent id='d4565fa7-4d72-4749-b3d3-740edbf87770'/>
+  <fast xmlns='urn:xmpp:fast:0' invalidate='true'/>
+</authenticate>
+]]></example>
+  </section2>
+</section1>
+
+<section1 topic='The Login URI' anchor='uri'>
+  <p>A login link is an &rfc5122; URI with a path naming a bare JID and a query component (&xep0147;) with querytype <tt>login</tt>:</p>
+  <code><![CDATA[
+xmpp:<localpart>@<domainpart>?login;token=<token>
+]]></code>
+  <ul>
+    <li>The path MUST be a bare JID with a localpart. The localpart and the domainpart are each written as UTF-8 with every character outside the URI's unreserved set percent-encoded (&rfc5122;), so an ASCII domain appears as it is. Issuers do not write a domain as an A-label. A client percent-decodes both parts and compares the domainpart without regard to case.</li>
+    <li>The <tt>token</tt> key carries the login token. Tokens are made of the characters <tt>A-Z a-z 0-9 - _</tt> (base64url without padding, &rfc4648;), so they need no further encoding.</li>
+    <li>A login link MUST NOT contain an authority component (<tt>xmpp://...</tt>), a resource, or any key naming a host, a port, a certificate, a key pin or a transport. A new device MUST ignore any such key if present and MUST NOT use any value from a link other than the JID and the credential.</li>
+    <li>Keys not defined here MUST be ignored.</li>
+    <li>A link in which a key appears more than once is invalid, and a client MUST reject it rather than choose one of the values.</li>
+    <li>A client ignores white space before and after a link, which QR scanners and clipboards often add.</li>
+  </ul>
+  <p>The <tt>password</tt> key is registered as existing practice: some clients produce <tt>xmpp:user@example.com?login;password=...</tt> carrying the account password. Conforming issuers MUST NOT produce it. A client that accepts it MUST tell the user plainly, before connecting, that the code contains the account password, and MUST NOT treat it as a login token. When both keys are present, a client MUST use <tt>token</tt> and ignore <tt>password</tt>.</p>
+  <p>A login link MAY be wrapped in a landing page URL (as with the 'landing-url' of &xep0401;) so that devices without an XMPP client get instructions; such pages MUST NOT log or forward the token, and the link itself remains the only carrier of the credential.</p>
+</section1>
+
+<section1 topic='Business Rules' anchor='rules'>
+  <section2 topic='Login Tokens' anchor='token'>
+    <p>A server MUST make every login token:</p>
+    <ul>
+      <li>opaque, with at least 128 bits of entropy from a cryptographically secure source (256 bits RECOMMENDED);</li>
+      <li>bound to exactly one bare JID, the account of the requester;</li>
+      <li>valid for at most 300 seconds after it was minted;</li>
+      <li>accepted at most once: a successful use consumes it, even if the session ends at once;</li>
+      <li>stored only in a form from which the token cannot be recovered, such as a cryptographic hash;</li>
+      <li>void when the account's password changes, when the account is locked, disabled or deleted, and when the user or an administrator signs the account out of all sessions.</li>
+    </ul>
+    <p>Only the account's server mints login tokens. A token MUST NOT be a self-contained signed object that some other party holding a key could also produce, so that the server alone decides whether a token is valid and can revoke it.</p>
+    <p>A server SHOULD limit how many unused tokens an account can hold at once (for example three) and SHOULD discard the oldest when a new one is minted beyond that limit.</p>
+  </section2>
+
+  <section2 topic='Server Duties' anchor='rules-server'>
+    <ul>
+      <li>The server MUST accept a login token only over a TLS-protected stream.</li>
+      <li>The server MUST accept a login token as the password of the PLAIN mechanism in SASL2 for the account it was minted for, and SHOULD offer PLAIN over TLS for that purpose. It MAY accept the token in other password-based mechanisms that carry the password to the server, and MAY accept it in RFC 6120 SASL, but only SASL2 lets the new device obtain a FAST token in the same exchange.</li>
+      <li>A failed attempt with a valid token for a different account MUST NOT consume the token.</li>
+      <li>The server MUST support &xep0484; and SHOULD issue a FAST token when the authentication request contains &lt;request-token/&gt;.</li>
+      <li>The server MUST rate-limit failed authentication attempts as it does for passwords.</li>
+      <li>The server SHOULD log each sign-in made with a login link and SHOULD notify the account's other online sessions when it happens.</li>
+      <li>In a cluster, the record of used and revoked tokens MUST be shared by all nodes, so that a token cannot be used once per node.</li>
+      <li>The server MUST NOT reveal through error conditions whether a token was unknown, used, expired or revoked.</li>
+    </ul>
+  </section2>
+
+  <section2 topic='Client Duties' anchor='rules-client'>
+    <ul>
+      <li>A client MUST ask the user to confirm before connecting with a login link, whether the link came from a camera, a scanner inside the app, a clipboard or an opened URI, and whether or not an account is already signed in. It MUST NOT connect merely because a link was opened.</li>
+      <li>The confirmation MUST show the account JID prominently and its domain, and, if an account is signed in, which account would be replaced or added. It SHOULD warn the user to continue only if they made the code themselves on a device they control.</li>
+      <li>The client MUST locate the server from the JID's domain and MUST validate the server certificate against the JID's domain (&rfc6120; section 13.7.2.1, <span class='ref'><link url='https://www.rfc-editor.org/rfc/rfc9525'>RFC 9525</link></span> <note>RFC 9525: Service Identity in TLS &lt;<link url='https://www.rfc-editor.org/rfc/rfc9525'>https://www.rfc-editor.org/rfc/rfc9525</link>&gt;.</note>). A connection host configured locally by the user or by a deployment's own client build may be used; a host from a link never is.</li>
+      <li>The client MUST put the account's bare JID in the 'from' attribute of the stream header it sends after TLS is established, and MUST NOT put it in a header sent before TLS. It MUST include a &lt;user-agent/&gt; element with a stable 'id' in the SASL2 authentication request.</li>
+      <li>The client MUST NOT store the login token, MUST NOT reuse it after a failed or interrupted attempt, and MUST NOT include it in logs or crash reports.</li>
+      <li>The client MUST store the FAST token in secure storage that is excluded from backups, and on sign-out MUST invalidate it on the server when possible and delete it.</li>
+    </ul>
+  </section2>
+
+  <section2 topic='Issuer Duties' anchor='rules-issuer'>
+    <ul>
+      <li>An issuer MUST show a login code only to its signed-in user and only on request, together with the account it signs in to and the remaining validity.</li>
+      <li>An issuer MUST stop displaying a code when it expires and SHOULD replace it with a fresh one while the user keeps the display open.</li>
+      <li>An issuer SHOULD keep login codes out of screenshots, screen recordings, session replay and analytics where the platform allows, and MUST NOT cache or log them.</li>
+      <li>An issuer MUST NOT produce links that carry a password, a host, a port or a certificate pin.</li>
+    </ul>
+  </section2>
+</section1>
+
+<section1 topic='Implementation Notes' anchor='impl'>
+  <p>A server stores no SCRAM form of a login token, which is why the token is carried by PLAIN. Accounts keep using SCRAM for their passwords; an implementation only needs to consult its token store before normal password verification when PLAIN is used.</p>
+  <p>Some servers offer SASL2 and FAST only to streams that name the account in the 'from' attribute. A new device always knows the account from the link, so it can always do so.</p>
+  <p>Clients that support &xep0050; but not this document can produce login links by executing the command and displaying the 'uri' field, for example as a QR code. Clients SHOULD present the link with its 'expire' time.</p>
+  <p>The flow does not replace end-to-end encryption device verification. A new device signed in with a login link is a new device for &xep0384; and similar protocols, and users verify it as they would any other.</p>
+  <p>The repository named in this document's header holds a reference module for ejabberd and a dependency-free reference test client, and links to a Swift client implementation.</p>
+  <p>A server that implements token checking as a password backend cannot see whether the stream is encrypted; it then relies on its configuration to require TLS on every client listener.</p>
+</section1>
+
+<section1 topic='Accessibility Considerations' anchor='access'>
+  <p>A QR code requires a camera and sight. Issuers SHOULD also offer the link as text that can be copied, shared or read by assistive technology, and clients SHOULD accept a pasted link. The confirmation step must be operable with screen readers; the account JID should be exposed as text, not only drawn.</p>
+  <p>The token lifetime of at most five minutes can be short for some users. Issuers can offer to replace an expired code with a fresh one in a single action, so that the lifetime does not become a barrier while each individual token stays short-lived.</p>
+</section1>
+
+<section1 topic='Internationalization Considerations' anchor='i18n'>
+  <p>JIDs may contain non-ASCII characters; they appear percent-encoded in the link and are decoded and prepared (&rfc7622;) by the client. The confirmation prompt SHOULD show the decoded JID and SHOULD make confusable characters apparent, for example by also showing the domain in its ASCII (A-label) form when it contains non-ASCII characters.</p>
+</section1>
+
+<section1 topic='Security Considerations' anchor='security'>
+  <p>A login link is a bearer credential for the few minutes it is valid. Its protections are its short lifetime, single use, binding to one account, revocation on password change, the user's confirmation on the new device, and the notification of the account's other sessions.</p>
+  <ul>
+    <li><strong>Login CSRF.</strong> An attacker can mint a link for an account the attacker controls and lure a victim into opening it, so that the victim unknowingly uses the attacker's account and sends data to it. The mandatory confirmation that shows the account JID, together with the warning to continue only with a code the user made, is the countermeasure; clients must not shorten it for links opened from other applications.</li>
+    <li><strong>Phishing and shoulder surfing.</strong> A code photographed, screen-shared or shown on a look-alike page lets someone else sign in within the token's lifetime. The short lifetime, single use, issuer display rules and session notification limit this; users who receive an unexpected notification can change their password, which voids unused tokens, and revoke the unknown device.</li>
+    <li><strong>Server redirection.</strong> If a link could name a host, an attacker could direct a new device to a server of the attacker's choice that impersonates the account's server, harvesting the token or the user's subsequent traffic. Links therefore never carry connection details, and the certificate is always validated against the JID's domain, which RFC 9525 names as the reference identity for links received from untrusted sources.</li>
+    <li><strong>Replay.</strong> Tokens linger in camera rolls, chat histories and clipboards. Single use and expiry make such copies useless; clients clear a pasted link from their own state after use.</li>
+    <li><strong>Sessions already open.</strong> Changing the password voids unused login tokens and, under &xep0484;, the account's FAST tokens, so no new sign-in is possible. It does not end sessions that are already open, so a user who receives an unexpected notification also needs the unknown session ended. Servers SHOULD offer a way to end an account's other sessions, for example &xep0494; or an administrative command, and MAY end them when the password changes.</li>
+    <li><strong>Guessing.</strong> At least 128 bits of entropy, rate limiting and indistinguishable failures make tokens infeasible to guess.</li>
+    <li><strong>Token theft from the server.</strong> Tokens are stored as hashes, so a copy of the token store does not yield usable tokens.</li>
+    <li><strong>Credential after sign-in.</strong> The new device holds a FAST token of its own, bound to its user-agent 'id', rotated by the server and invalidated on sign-out, instead of a password or a shared long-lived token. Administrators and users can revoke it, for example with &xep0494; where supported, without affecting other devices.</li>
+    <li><strong>Passwords in links.</strong> The registered <tt>password</tt> key exists only to describe existing practice. It exposes the account's lasting credential to everyone who sees the code; this is why conforming issuers never produce it and clients warn about it.</li>
+  </ul>
+</section1>
+
+<section1 topic='Privacy Considerations' anchor='privacy'>
+  <p>A login link reveals the account's JID to anyone who sees it. Issuers display it only to the signed-in user and only on request.</p>
+  <p>The notification sent to the account's other sessions can include details of the new device (such as the SASL2 &lt;software/&gt; and &lt;device/&gt; values it declared); these come from the new device and may be inaccurate. Servers should not include the new device's IP address in notifications by default.</p>
+  <p>Landing pages that wrap login links see the token in the URL fragment or path when opened in a browser. They must not log, store or forward it, and should keep it in the fragment so that it is not sent to the web server.</p>
+</section1>
+
+<section1 topic='IANA Considerations' anchor='iana'>
+  <p>This document requires no interaction with &IANA;.</p>
+</section1>
+
+<section1 topic='XMPP Registrar Considerations' anchor='registrar'>
+  <section2 topic='Protocol Namespaces' anchor='registrar-ns'>
+    <p>This specification defines the following XML namespace:</p>
+    <ul>
+      <li>urn:xmpp:login-link:0</li>
+    </ul>
+    <p>Upon advancement of this specification from a status of Experimental to a status of Draft, the &REGISTRAR; shall add the foregoing namespace to the registry located at &NAMESPACES;, as described in Section 4 of &xep0053;.</p>
+  </section2>
+  <section2 topic='Namespace Versioning' anchor='registrar-versioning'>
+    &NSVER;
+  </section2>
+  <section2 topic='Service Discovery Features' anchor='registrar-features'>
+    <code><![CDATA[
+<var>
+  <name>urn:xmpp:login-link:0</name>
+  <desc>The server can mint Login Links tokens and accepts them for sign-in.</desc>
+  <doc>XEP-xxxx</doc>
+</var>
+]]></code>
+  </section2>
+  <section2 topic='Field Standardization' anchor='registrar-formtype'>
+    <code><![CDATA[
+<form_type>
+  <name>urn:xmpp:login-link:0</name>
+  <doc>XEP-xxxx</doc>
+  <desc>Result of the urn:xmpp:login-link:0#create ad-hoc command.</desc>
+  <field var='uri'
+         type='text-single'
+         label='The login link (an xmpp: URI with querytype login)'/>
+  <field var='expire'
+         type='text-single'
+         label='Time after which the token is no longer accepted (XEP-0082 DateTime)'/>
+</form_type>
+]]></code>
+  </section2>
+  <section2 topic='URI Query Types' anchor='registrar-querytypes'>
+    <p>As authorized by &xep0147;, the XMPP Registrar maintains a registry of queries and key-value pairs for use in XMPP URIs (see &QUERYTYPES;). This specification registers:</p>
+    <code><![CDATA[
+<querytype>
+  <name>login</name>
+  <proto>urn:xmpp:login-link:0</proto>
+  <desc>enables signing in to the account named in the URI path</desc>
+  <doc>XEP-xxxx</doc>
+  <keys>
+    <key>
+      <name>token</name>
+      <desc>a single-use login token minted by the account's server</desc>
+    </key>
+    <key>
+      <name>password</name>
+      <desc>the account password; existing practice, never produced by conforming issuers</desc>
+    </key>
+  </keys>
+</querytype>
+]]></code>
+  </section2>
+</section1>
+
+<section1 topic='Design Considerations' anchor='design'>
+  <ul>
+    <li><strong>Why not a host in the link.</strong> If a link could carry <tt>host=</tt> or <tt>port=</tt> keys, every client that honoured them could be sent to a server of the link maker's choosing. DNS SRV, &xep0368; and &xep0156; already let any client find any server from the JID alone.</li>
+    <li><strong>Why an ad-hoc command.</strong> &xep0401; established the pattern for asking a server for a token and receiving a URI and its expiry; generic clients can run it without new code.</li>
+    <li><strong>Why PLAIN for the token.</strong> SCRAM requires the server to hold salted keys derived from the secret in advance, which a one-time token minted moments earlier does not have, and channel binding would add nothing over TLS here because the token is used once. A dedicated SASL mechanism was considered unnecessary.</li>
+    <li><strong>Why FAST afterwards.</strong> A per-device token with rotation and explicit invalidation already exists in &xep0484;; inventing a separate long-lived credential would duplicate it and lose its revocation and listing support.</li>
+    <li><strong>Why OAuth 2.0 device authorization was not used.</strong> &xep0493; and the RFC 8628 device grant solve signing in where the new device shows the code and the signed-in device approves. Login Links covers the opposite direction &#8212; the signed-in device shows the code &#8212; which suits a phone camera, and works without an HTTP authorization server.</li>
+  </ul>
+</section1>
+
+<section1 topic='XML Schema' anchor='schema'>
+  <p>This specification defines no new XML elements. The namespace <tt>urn:xmpp:login-link:0</tt> is used only as a service discovery feature, as the FORM_TYPE of the command result, and as the prefix of the ad-hoc command node <tt>urn:xmpp:login-link:0#create</tt>.</p>
+</section1>
+
+<section1 topic='Acknowledgements' anchor='ack'>
+  <p>The <tt>login</tt> querytype follows a form first shipped by Kaidan. The token request follows &xep0401;.</p>
+</section1>
+</xep>

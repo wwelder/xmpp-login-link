@@ -1,0 +1,5 @@
+author: "Baseco"
+category: "auth"
+summary: "Login Links: sign a client in once with a token from an xmpp: URI (urn:xmpp:login-link:0)"
+home: "https://github.com/wwelder/xmpp-login-link"
+url: "https://github.com/wwelder/xmpp-login-link"
