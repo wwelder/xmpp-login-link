@@ -32,6 +32,7 @@ import ssl
 import subprocess
 import sys
 import time
+import unicodedata
 import urllib.parse
 import uuid
 import xml.etree.ElementTree as ET
@@ -47,7 +48,7 @@ NS_STREAM = "http://etherx.jabber.org/streams"
 NS_CLIENT = "jabber:client"
 NS_TLS = "urn:ietf:params:xml:ns:xmpp-tls"
 NS_SASL2 = "urn:xmpp:sasl:2"
-NS_BIND2 = "urn:xmpp:bind:0"
+NS_BIND = "urn:ietf:params:xml:ns:xmpp-bind"
 NS_FAST = "urn:xmpp:fast:0"
 NS_COMMANDS = "http://jabber.org/protocol/commands"
 NS_XDATA = "jabber:x:data"
@@ -80,6 +81,16 @@ class AuthFailed(Exception):
     pass
 
 
+# RFC 7622 section 3.3.1 for the localpart; "@" and "/" would split a domainpart.
+NOT_IN_LOCALPART = set("\"&'/:<>@")
+NOT_IN_DOMAINPART = set("@/")
+
+
+def _bad_part(part, forbidden):
+    return any(c in forbidden or c.isspace() or unicodedata.category(c) in ("Cc", "Cf")
+               for c in part)
+
+
 class LoginLink:
     """xmpp:<node>@<domain>?login;token=<token>  (RFC 5122, XEP-0147).
 
@@ -106,6 +117,10 @@ class LoginLink:
         node, at, domain = bare.partition("@")
         if not at or not node or not domain:
             raise ValueError("a login link names an account (node@domain)")
+        node, domain = urllib.parse.unquote(node), urllib.parse.unquote(domain)
+        # Checked after decoding: an encoded "@" or "/" must not move the split.
+        if _bad_part(node, NOT_IN_LOCALPART) or _bad_part(domain, NOT_IN_DOMAINPART):
+            raise ValueError("a decoded part of the account is not a JID part")
         parts = query.split(";")
         if parts[0] != "login":
             raise ValueError("querytype is not 'login'")
@@ -121,11 +136,14 @@ class LoginLink:
         token, password = keys.get("token") or None, keys.get("password") or None
         if not token and not password:
             raise ValueError("login link without a token")
-        return cls(urllib.parse.unquote(node), urllib.parse.unquote(domain).lower(), token, password)
+        return cls(node, domain.lower(), token, password)
 
 
 class Conn:
-    """One XMPP client stream: STARTTLS, then SASL2 (XEP-0388) + Bind 2."""
+    """One XMPP client stream: STARTTLS, SASL2 (XEP-0388), then RFC 6120
+    resource binding. Not Bind 2 (XEP-0386): a server binding that way drops
+    offline messages for a client that does not read its archive, as this
+    one does not."""
 
     def __init__(self, domain, from_jid=None):
         self.domain, self.from_jid = domain, from_jid
@@ -199,15 +217,14 @@ class Conn:
         fast_mechs = [m.text for m in fast.findall(q(NS_FAST, "mechanism"))] if fast is not None else []
         return mechs, fast_mechs
 
-    def authenticate(self, mechanism, initial, ua_id, extra=""):
+    def authenticate(self, mechanism, initial, ua_id, extra="", bind=True):
         self.send(
             "<authenticate xmlns='%s' mechanism=%s>"
             "<initial-response>%s</initial-response>"
             "<user-agent id=%s><software>login-link e2e</software>"
-            "<device>test</device></user-agent>"
-            "<bind xmlns='%s'><tag>e2e</tag></bind>%s</authenticate>"
+            "<device>test</device></user-agent>%s</authenticate>"
             % (NS_SASL2, quoteattr(mechanism), base64.b64encode(initial).decode(),
-               quoteattr(ua_id), NS_BIND2, extra))
+               quoteattr(ua_id), extra))
         el = self.recv()
         if el.tag == q(NS_SASL2, "failure"):
             raise AuthFailed(",".join(c.tag.split("}")[1] for c in el))
@@ -216,8 +233,28 @@ class Conn:
         self.jid = el.findtext(q(NS_SASL2, "authorization-identifier"))
         add = el.findtext(q(NS_SASL2, "additional-data"))
         token = el.find(q(NS_FAST, "token"))
+        # No stream restart after SASL2: the features of the signed-in stream
+        # follow <success/> (XEP-0388).
+        self.features = self.recv()
+        if self.features.tag != q(NS_STREAM, "features"):
+            raise RuntimeError("expected stream features after success, got %s" % self.features.tag)
+        if bind:
+            self._bind()
         return {"additional": base64.b64decode(add) if add else b"",
                 "fast": (token.get("token"), token.get("expiry")) if token is not None else None}
+
+    def _bind(self):
+        """RFC 6120 resource binding on the signed-in stream."""
+        if self.features.find(q(NS_BIND, "bind")) is None:
+            raise RuntimeError("server does not offer resource binding")
+        self.send("<iq type='set' id='bind1'><bind xmlns='%s'><resource>e2e</resource></bind></iq>" % NS_BIND)
+        while True:
+            el = self.recv()
+            if el.tag == q(NS_CLIENT, "iq") and el.get("id") == "bind1":
+                break
+        if el.get("type") != "result":
+            raise RuntimeError("resource binding failed: %s" % ET.tostring(el, "unicode"))
+        self.jid = el.findtext("%s/%s" % (q(NS_BIND, "bind"), q(NS_BIND, "jid")))
 
     def login_plain(self, user, secret, ua_id, request_fast=False):
         extra = "<request-token xmlns='%s' mechanism='%s'/>" % (NS_FAST, FAST_MECH) if request_fast else ""
@@ -226,7 +263,7 @@ class Conn:
     def login_fast(self, user, token, ua_id, invalidate=False):
         initial = user.encode() + b"\0" + hmac.new(token.encode(), b"Initiator", hashlib.sha256).digest()
         extra = "<fast xmlns='%s'%s/>" % (NS_FAST, " invalidate='true'" if invalidate else "")
-        res = self.authenticate(FAST_MECH, initial, ua_id, extra)
+        res = self.authenticate(FAST_MECH, initial, ua_id, extra, bind=not invalidate)
         expected = hmac.new(token.encode(), b"Responder", hashlib.sha256).digest()
         if not hmac.compare_digest(res["additional"], expected):
             raise RuntimeError("server did not prove it knows the FAST token")
@@ -500,8 +537,19 @@ def run_tests():
             raise AssertionError("accepted a repeated key: %s" % bad)
         except ValueError:
             pass
+    for bad in ("xmpp:alice%40evil.example@login-link.test?login;token=a",
+                "xmpp:alice%2Fx@login-link.test?login;token=a",
+                "xmpp:al%20ice@login-link.test?login;token=a",
+                "xmpp:al%00ice@login-link.test?login;token=a",
+                "xmpp:alice@login-link.test%40evil.example?login;token=a",
+                "xmpp:alice@evil.example%2Flogin-link.test?login;token=a"):
+        try:
+            LoginLink.parse(bad)
+            raise AssertionError("accepted a decoded part that is not a JID part: %s" % bad)
+        except ValueError:
+            pass
     ok("parser: white space, percent-decoding of both parts, lowercase domain, "
-       "host/port keys ignored, repeated keys rejected")
+       "host/port keys ignored, repeated keys and non-JID parts rejected")
 
     print("PASS: %d checks" % checks)
 

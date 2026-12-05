@@ -20,7 +20,6 @@
     <spec>XEP-0030</spec>
     <spec>XEP-0050</spec>
     <spec>XEP-0147</spec>
-    <spec>XEP-0386</spec>
     <spec>XEP-0388</spec>
     <spec>XEP-0484</spec>
   </dependencies>
@@ -143,7 +142,7 @@
 
   <section2 topic='Signing In With a Login Link' anchor='signin'>
     <p>The new device obtains the link from a camera, a QR scanner, a clipboard or an opened URI. It parses the link (see <link url='#uri'>The Login URI</link>), shows the user what is about to happen and waits for confirmation (see <link url='#rules-client'>Client Duties</link>). It then connects to the account's server exactly as it would for that account without a link: the server is located from the JID's domain as &rfc6120; section 3.2 describes (DNS SRV records with fallback to the domain itself), or through &xep0368; or &xep0156;, and the server's certificate is checked against the JID's domain.</p>
-    <p>Once TLS is established, the new device names the account's bare JID in the 'from' attribute of the stream header it sends, as &xep0388; and &xep0484; require for offering SASL2 and FAST. It does not name the account in the header it sends before TLS, where the account would be visible to anyone on the path (&rfc6120; section 4.7.1). It then authenticates with SASL2, using the login token as the password of the PLAIN mechanism (&rfc4616;) with an empty authorization identity and the JID's localpart as authentication identity. In the same &lt;authenticate/&gt; element it includes a &lt;user-agent/&gt; with a stable 'id', a &xep0386; &lt;bind/&gt; request, and a FAST &lt;request-token/&gt;.</p>
+    <p>Once TLS is established, the new device names the account's bare JID in the 'from' attribute of the stream header it sends, as &xep0388; and &xep0484; require for offering SASL2 and FAST. It does not name the account in the header it sends before TLS, where the account would be visible to anyone on the path (&rfc6120; section 4.7.1). It then authenticates with SASL2, using the login token as the password of the PLAIN mechanism (&rfc4616;) with an empty authorization identity and the JID's localpart as authentication identity. In the same &lt;authenticate/&gt; element it includes a &lt;user-agent/&gt; with a stable 'id' and a FAST &lt;request-token/&gt;.</p>
     <example caption='New device signs in with the token'><![CDATA[
 <authenticate xmlns='urn:xmpp:sasl:2' mechanism='PLAIN'>
   <initial-response>AGp1bGlldABRMkZ3M2txVDBieFV6TThqdjZ5RDFoTjVzUGFMckU5b1djVmdYdEk0dTdZ</initial-response>
@@ -151,22 +150,19 @@
     <software>AwesomeXMPP</software>
     <device>Juliet's tablet</device>
   </user-agent>
-  <bind xmlns='urn:xmpp:bind:0'>
-    <tag>AwesomeXMPP</tag>
-  </bind>
   <request-token xmlns='urn:xmpp:fast:0' mechanism='HT-SHA-256-NONE'/>
 </authenticate>
 ]]></example>
-    <p>The server recognises the login token (see <link url='#rules-server'>Server Duties</link>), marks it used, completes authentication and resource binding, and returns a FAST token for this device.</p>
+    <p>The server recognises the login token (see <link url='#rules-server'>Server Duties</link>), marks it used, completes authentication, and returns a FAST token for this device.</p>
     <example caption='Server accepts the token and issues a FAST token'><![CDATA[
 <success xmlns='urn:xmpp:sasl:2'>
-  <authorization-identifier>juliet@capulet.lit/AwesomeXMPP.7tB2</authorization-identifier>
-  <bound xmlns='urn:xmpp:bind:0'/>
+  <authorization-identifier>juliet@capulet.lit</authorization-identifier>
   <token xmlns='urn:xmpp:fast:0'
          expiry='2027-01-04T10:00:00Z'
          token='EXAMPLE-FAST-TOKEN-0000'/>
 </success>
 ]]></example>
+    <p>A resource is then bound as after any SASL2 authentication. The server follows &lt;success/&gt; with the stream features of the authenticated stream, and the new device binds a resource with &rfc6120; resource binding. A client that retrieves its messages from an archive (&xep0313;) may instead include a &xep0386; &lt;bind/&gt; request in the &lt;authenticate/&gt; element. A client that does not should avoid &xep0386;: a server that binds that way discards the account's offline messages and expects the client to fetch them from the archive.</p>
     <p>The new device stores the FAST token (and never the login token) and uses it for every later sign-in as defined in &xep0484;. A token that is unknown, already used, expired, revoked or minted for another account is refused like a wrong password:</p>
     <example caption='Server refuses the token'><![CDATA[
 <failure xmlns='urn:xmpp:sasl:2'>
@@ -200,6 +196,7 @@ xmpp:<localpart>@<domainpart>?login;token=<token>
 ]]></code>
   <ul>
     <li>The path MUST be a bare JID with a localpart. The localpart and the domainpart are each written as UTF-8 with every character outside the URI's unreserved set percent-encoded (&rfc5122;), so an ASCII domain appears as it is. Issuers do not write a domain as an A-label. A client percent-decodes both parts and compares the domainpart without regard to case.</li>
+    <li>After decoding, the localpart MUST NOT contain a character that &rfc7622; excludes from localparts (&quot;, &amp;, ', /, :, &lt;, &gt;, @ or space), the domainpart MUST NOT contain @ or /, and neither part may contain other white space or control characters. A client MUST reject a link that breaks this rule. It never splits the JID at a decoded @ or /, which would name a different server.</li>
     <li>The <tt>token</tt> key carries the login token. Tokens are made of the characters <tt>A-Z a-z 0-9 - _</tt> (base64url without padding, &rfc4648;), so they need no further encoding.</li>
     <li>A login link MUST NOT contain an authority component (<tt>xmpp://...</tt>), a resource, or any key naming a host, a port, a certificate, a key pin or a transport. A new device MUST ignore any such key if present and MUST NOT use any value from a link other than the JID and the credential.</li>
     <li>Keys not defined here MUST be ignored.</li>
