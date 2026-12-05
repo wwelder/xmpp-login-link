@@ -31,12 +31,17 @@
     <tag>uri</tag>
     <tag>qr</tag>
   </tags>
-  <!-- Author details are completed when the document is submitted to the XSF. -->
   <author>
     <firstname>Baseco</firstname>
     <surname/>
     <uri>https://github.com/wwelder/xmpp-login-link</uri>
   </author>
+  <revision>
+    <version>0.0.2</version>
+    <date>2026-12-05</date>
+    <initials>bc</initials>
+    <remark><p>State that the authentication identity is the prepared localpart, that a client drops a final dot from the domainpart, and that a link whose account is not well-formed percent-encoded UTF-8 is invalid.</p></remark>
+  </revision>
   <revision>
     <version>0.0.1</version>
     <date>2026-12-05</date>
@@ -142,7 +147,7 @@
 
   <section2 topic='Signing In With a Login Link' anchor='signin'>
     <p>The new device obtains the link from a camera, a QR scanner, a clipboard or an opened URI. It parses the link (see <link url='#uri'>The Login URI</link>), shows the user what is about to happen and waits for confirmation (see <link url='#rules-client'>Client Duties</link>). It then connects to the account's server exactly as it would for that account without a link: the server is located from the JID's domain as &rfc6120; section 3.2 describes (DNS SRV records with fallback to the domain itself), or through &xep0368; or &xep0156;, and the server's certificate is checked against the JID's domain.</p>
-    <p>Once TLS is established, the new device names the account's bare JID in the 'from' attribute of the stream header it sends, as &xep0388; and &xep0484; require for offering SASL2 and FAST. It does not name the account in the header it sends before TLS, where the account would be visible to anyone on the path (&rfc6120; section 4.7.1). It then authenticates with SASL2, using the login token as the password of the PLAIN mechanism (&rfc4616;) with an empty authorization identity and the JID's localpart as authentication identity. In the same &lt;authenticate/&gt; element it includes a &lt;user-agent/&gt; with a stable 'id' and a FAST &lt;request-token/&gt;.</p>
+    <p>Once TLS is established, the new device names the account's bare JID in the 'from' attribute of the stream header it sends, as &xep0388; and &xep0484; require for offering SASL2 and FAST. It does not name the account in the header it sends before TLS, where the account would be visible to anyone on the path (&rfc6120; section 4.7.1). It then authenticates with SASL2, using the login token as the password of the PLAIN mechanism (&rfc4616;) with an empty authorization identity and the JID's localpart, prepared as &rfc7622; describes (<tt>juliet</tt> for <tt>Juliet</tt>), as authentication identity. In the same &lt;authenticate/&gt; element it includes a &lt;user-agent/&gt; with a stable 'id' and a FAST &lt;request-token/&gt;.</p>
     <example caption='New device signs in with the token'><![CDATA[
 <authenticate xmlns='urn:xmpp:sasl:2' mechanism='PLAIN'>
   <initial-response>AGp1bGlldABRMkZ3M2txVDBieFV6TThqdjZ5RDFoTjVzUGFMckU5b1djVmdYdEk0dTdZ</initial-response>
@@ -195,8 +200,8 @@
 xmpp:<localpart>@<domainpart>?login;token=<token>
 ]]></code>
   <ul>
-    <li>The path MUST be a bare JID with a localpart. The localpart and the domainpart are each written as UTF-8 with every character outside the URI's unreserved set percent-encoded (&rfc5122;), so an ASCII domain appears as it is. Issuers do not write a domain as an A-label. A client percent-decodes both parts and compares the domainpart without regard to case.</li>
-    <li>After decoding, the localpart MUST NOT contain a character that &rfc7622; excludes from localparts (&quot;, &amp;, ', /, :, &lt;, &gt;, @ or space), the domainpart MUST NOT contain @ or /, and neither part may contain other white space or control characters. A client MUST reject a link that breaks this rule. It never splits the JID at a decoded @ or /, which would name a different server.</li>
+    <li>The path MUST be a bare JID with a localpart. The localpart and the domainpart are each written as UTF-8 with every character outside the URI's unreserved set percent-encoded (&rfc5122;), so an ASCII domain appears as it is. Issuers do not write a domain as an A-label. A client percent-decodes both parts, drops a final dot from the domainpart (&rfc7622; section 3.2), and compares the domainpart without regard to case.</li>
+    <li>After decoding, the localpart MUST NOT contain a character that &rfc7622; excludes from localparts (&quot;, &amp;, ', /, :, &lt;, &gt;, @ or space), the domainpart MUST NOT contain @ or /, and neither part may contain other white space or control characters. A client MUST reject a link that breaks this rule, and a link whose localpart or domainpart is not well-formed percent-encoded UTF-8 (a % not followed by two hexadecimal digits, or bytes that are not UTF-8). It never splits the JID at a decoded @ or /, which would name a different server.</li>
     <li>The <tt>token</tt> key carries the login token. Tokens are made of the characters <tt>A-Z a-z 0-9 - _</tt> (base64url without padding, &rfc4648;), so they need no further encoding.</li>
     <li>A login link MUST NOT contain an authority component (<tt>xmpp://...</tt>), a resource, or any key naming a host, a port, a certificate, a key pin or a transport. A new device MUST ignore any such key if present and MUST NOT use any value from a link other than the JID and the credential.</li>
     <li>Keys not defined here MUST be ignored.</li>

@@ -1,7 +1,7 @@
 # Login Links specification
 
-[`xep-login-link.xml`](xep-login-link.xml) is a ProtoXEP: a draft in the XMPP
-Standards Foundation's XEP format, not yet submitted.
+[`xep-login-link.xml`](xep-login-link.xml) is written in the XMPP Standards
+Foundation's XEP format, as a ProtoXEP. It has not been submitted to the XSF.
 
 - Namespace: `urn:xmpp:login-link:0`
 - URI querytype: `login` (keys `token`, plus `password` recorded as existing
@@ -16,7 +16,4 @@ It validates against the XSF's `xep.dtd`. To check it, put `xep.dtd` and
 To render it, build it inside a checkout of xsf/xeps with that repository's
 tools.
 
-We plan to submit it to the XSF once two independent implementations
-interoperate. On submission it is assigned to the XSF under the XSF IPR
-Policy. Until then this copy is under the MIT licence
-(`../LICENSES/MIT.txt`).
+It is under the MIT licence (`../LICENSES/MIT.txt`).

@@ -27,6 +27,7 @@ import base64
 import hashlib
 import hmac
 import os
+import re
 import socket
 import ssl
 import subprocess
@@ -91,6 +92,17 @@ def _bad_part(part, forbidden):
                for c in part)
 
 
+def _decoded_part(part):
+    """Percent-decode a part of the account. A "%" not followed by two hex
+    digits, or bytes that are not UTF-8, make the link invalid."""
+    if re.search(r"%(?![0-9A-Fa-f]{2})", part):
+        raise ValueError("a malformed percent-escape in the account")
+    try:
+        return urllib.parse.unquote_to_bytes(part).decode("utf-8")
+    except UnicodeDecodeError:
+        raise ValueError("the account is not UTF-8") from None
+
+
 class LoginLink:
     """xmpp:<node>@<domain>?login;token=<token>  (RFC 5122, XEP-0147).
 
@@ -117,9 +129,11 @@ class LoginLink:
         node, at, domain = bare.partition("@")
         if not at or not node or not domain:
             raise ValueError("a login link names an account (node@domain)")
-        node, domain = urllib.parse.unquote(node), urllib.parse.unquote(domain)
+        node, domain = _decoded_part(node), _decoded_part(domain)
+        if domain.endswith("."):  # not part of the domain (RFC 7622 section 3.2)
+            domain = domain[:-1]
         # Checked after decoding: an encoded "@" or "/" must not move the split.
-        if _bad_part(node, NOT_IN_LOCALPART) or _bad_part(domain, NOT_IN_DOMAINPART):
+        if not domain or _bad_part(node, NOT_IN_LOCALPART) or _bad_part(domain, NOT_IN_DOMAINPART):
             raise ValueError("a decoded part of the account is not a JID part")
         parts = query.split(";")
         if parts[0] != "login":
@@ -534,6 +548,7 @@ def run_tests():
     assert not hasattr(l, "host")
     assert LoginLink.parse("xmpp:j%C3%BCliet@b%C3%BCcher.example?login;token=a").domain == "b\u00fccher.example"
     assert LoginLink.parse("xmpp:J%C3%9Cliet@capulet.lit?login;token=a").user == "j\u00fcliet"
+    assert LoginLink.parse("xmpp:alice@Login-Link.test.?login;token=a").domain == "login-link.test"
     for bad in ("xmpp:alice@login-link.test?login;token=a;token=b",
                 "xmpp:alice@login-link.test?login;token=a;password=b;password=c"):
         try:
@@ -546,14 +561,19 @@ def run_tests():
                 "xmpp:al%20ice@login-link.test?login;token=a",
                 "xmpp:al%00ice@login-link.test?login;token=a",
                 "xmpp:alice@login-link.test%40evil.example?login;token=a",
-                "xmpp:alice@evil.example%2Flogin-link.test?login;token=a"):
+                "xmpp:alice@evil.example%2Flogin-link.test?login;token=a",
+                "xmpp:al%zzice@login-link.test?login;token=a",
+                "xmpp:alice%@login-link.test?login;token=a",
+                "xmpp:al%C3ice@login-link.test?login;token=a",
+                "xmpp:alice@.?login;token=a"):
         try:
             LoginLink.parse(bad)
-            raise AssertionError("accepted a decoded part that is not a JID part: %s" % bad)
+            raise AssertionError("accepted an account that is not a JID: %s" % bad)
         except ValueError:
             pass
     ok("parser: white space, percent-decoding of both parts, both parts lowercased, "
-       "host/port keys ignored, repeated keys and non-JID parts rejected")
+       "final dot dropped, host/port keys ignored, repeated keys, malformed escapes "
+       "and non-JID parts rejected")
 
     print("PASS: %d checks" % checks)
 
