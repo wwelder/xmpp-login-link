@@ -4,11 +4,18 @@
 %ents;
 ]>
 <?xml-stylesheet type='text/xsl' href='xep.xsl'?>
+<!-- SPDX-License-Identifier: MIT -->
 <xep>
 <header>
   <title>Login Links</title>
   <abstract>This specification defines how a signed-in client or service obtains a short-lived, single-use login token from an account's server, hands it to a new device as an xmpp: URI (typically shown as a QR code), and how the new device uses it once to sign in and obtain its own long-lived credential.</abstract>
-  &LEGALNOTICE;
+  <legal>
+    <copyright>Copyright (c) 2026 Baseco</copyright>
+    <permissions>Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions: The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.</permissions>
+    <warranty>THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.</warranty>
+    <liability>IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.</liability>
+    <conformance>This document is published under the MIT License above. It has not been submitted to the XMPP Standards Foundation (XSF).</conformance>
+  </legal>
   <number>xxxx</number>
   <status>ProtoXEP</status>
   <type>Standards Track</type>
@@ -36,6 +43,12 @@
     <surname/>
     <uri>https://github.com/wwelder/xmpp-login-link</uri>
   </author>
+  <revision>
+    <version>0.0.3</version>
+    <date>2026-12-05</date>
+    <initials>bc</initials>
+    <remark><p>Replace the XSF legal notice with the terms of the MIT License, under which this document is published; it has not been submitted to the XSF.</p></remark>
+  </revision>
   <revision>
     <version>0.0.2</version>
     <date>2026-12-05</date>
