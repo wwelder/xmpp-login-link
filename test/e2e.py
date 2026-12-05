@@ -136,7 +136,10 @@ class LoginLink:
         token, password = keys.get("token") or None, keys.get("password") or None
         if not token and not password:
             raise ValueError("login link without a token")
-        return cls(node, domain.lower(), token, password)
+        # Both parts are prepared (RFC 7622): the localpart is the SASL name,
+        # and ejabberd refuses one that is not lowercased, even with the right
+        # credential (a login token is spent by then).
+        return cls(node.lower(), domain.lower(), token, password)
 
 
 class Conn:
@@ -530,6 +533,7 @@ def run_tests():
     assert (l.user, l.domain, l.token) == ("alice", "login-link.test", "abc")
     assert not hasattr(l, "host")
     assert LoginLink.parse("xmpp:j%C3%BCliet@b%C3%BCcher.example?login;token=a").domain == "b\u00fccher.example"
+    assert LoginLink.parse("xmpp:J%C3%9Cliet@capulet.lit?login;token=a").user == "j\u00fcliet"
     for bad in ("xmpp:alice@login-link.test?login;token=a;token=b",
                 "xmpp:alice@login-link.test?login;token=a;password=b;password=c"):
         try:
@@ -548,7 +552,7 @@ def run_tests():
             raise AssertionError("accepted a decoded part that is not a JID part: %s" % bad)
         except ValueError:
             pass
-    ok("parser: white space, percent-decoding of both parts, lowercase domain, "
+    ok("parser: white space, percent-decoding of both parts, both parts lowercased, "
        "host/port keys ignored, repeated keys and non-JID parts rejected")
 
     print("PASS: %d checks" % checks)
